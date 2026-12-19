@@ -67,7 +67,7 @@ def replay_csv(csv_path, k_cal=1.0, window_size=16, early_slip_threshold=0.03,
             dt_tail = int(row["dt_tail_ms"])
             slip_permille = int(row["slip_permille"])
 
-            if fsm_state == 4 or fault_mask != 0:
+            if fsm_state == 3 or fault_mask != 0:
                 slips.clear()
                 dt_drives.clear()
                 dt_tails.clear()

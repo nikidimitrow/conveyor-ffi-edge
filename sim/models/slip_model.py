@@ -23,6 +23,19 @@ class RTrig:
         return self.q
 
 
+class FTrig:
+    """IEC 61131-3 F_TRIG for active-low Seeed Grove Hall (Allegro A1101)."""
+
+    def __init__(self):
+        self.m = False
+        self.q = False
+
+    def __call__(self, clk):
+        self.q = (not clk) and (not self.m)
+        self.m = not clk
+        return self.q
+
+
 class SlipMonitor:
     def __init__(self, k_ratio=1.0, slip_max=0.15, t_start_ms=5000,
                  t_window_ms=10000, n_min_drive=10, bad_windows_trip=2):
@@ -37,8 +50,8 @@ class SlipMonitor:
         self.slip_pct = 0.0
         self.n_drive_last = 0
         self.n_tail_last = 0
-        self._edge_drive = RTrig()
-        self._edge_tail = RTrig()
+        self._edge_drive = FTrig()
+        self._edge_tail = FTrig()
         self._edge_reset = RTrig()
         self._run_ms = 0
         self._win_ms = 0

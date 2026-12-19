@@ -2,49 +2,49 @@
   conveyor_fsm.st - Zone A Hard Real-Time Safety PLC Controller
   -------------------------------------------------------------
   Target: Arduino Opta WiFi (AFX00002), Task Fast = 10 ms.
+  Grounded strictly on the 8 real physical bench inputs (I1..I8) + USER button
+  from the verified Opta bench program (zero unmapped/virtual mode switches):
 
-  Architectural invariants (enforced by CI via tools/check_ffi_boundary.py):
-    1. Deterministic Finite State Machine (FSM):
-         0 = IDLE         (safe stopped, healthy)
-         1 = PRESTART     (5 s audible/visual pre-start warning via REL0)
-         2 = RUNNING      (steady motor operation via REL1)
-         3 = MANUAL       (local jog while start_in1 held; stops on release)
-         4 = FAULT        (latched fault; requires healthy inputs + rising RESET)
-         5 = MAINTENANCE  (local maintenance lock; motor unconditionally off)
-    2. Fail-safe NC safety inputs (TRUE = healthy, FALSE = tripped/broken wire):
-         estop_in3 (I3), drift_left_in4 (I4), drift_right_in5 (I5),
-         overload_in6 (I6).
-    3. First-out fault latching:
-         Captures the first root-cause fault code before secondary faults
-         cascade; cleared only on a fresh rising edge of reset_btn when all
-         fault causes are gone. Never auto-restarts after RESET.
-    4. On-PLC Hall pulse & inter-pulse timing:
-         drive_pulse_count, tail_pulse_count, dt_drive_ms, and dt_tail_ms are
-         measured deterministically inside Opta so Ethernet/Modbus jitter never
-         corrupts physical inter-pulse intervals.
-    5. Freedom From Interference (FFI):
-         All 12 Modbus telemetry registers with the mb_ prefix are STRICTLY
-         WRITE-ONLY from this program (unidirectional Zone A -> Zone B
-         dataflow). Zero mb_ globals are ever read back into PLC logic.
+    Terminal | Variable         | Rest  | Active / Fault  | Role
+    ---------|------------------|-------|-----------------|---------------------------
+    I1       | start_in1        | FALSE | TRUE  (NO)      | Start pushbutton
+    I2       | stop_in2         | FALSE | TRUE  (NO)      | Normal Stop pushbutton
+    I3       | estop_in3        | TRUE  | FALSE (NC)      | Emergency rope / safety relay
+    I4       | drift_left_in4   | TRUE  | FALSE (NC)      | Left belt-drift optocoupler
+    I5       | drift_right_in5  | TRUE  | FALSE (NC)      | Right belt-drift optocoupler
+    I6       | overload_in6     | TRUE  | FALSE (NC)      | Omron D4MC-5040 overload switch
+    I7       | hall_drive_in7   | TRUE  | FALSE (A1101)   | Drive drum Grove Hall (F_TRIG)
+    I8       | hall_tail_in8    | TRUE  | FALSE (A1101)   | Tail drum Grove Hall (F_TRIG)
+    USER     | reset_btn        | FALSE | TRUE  (NO)      | Reset latched faults
+    Q1..Q4   | out1..out4       | FALSE | TRUE            | REL0->REL1, REL2, REL3, REL4
+
+  Deterministic 4-state FSM:
+    0 = IDLE      (safe stopped, healthy)
+    1 = PRESTART  (5 s audible/visual warning via REL0 before motor runs)
+    2 = RUNNING   (steady operation, REL1 energized, slip & Hall timing active)
+    3 = FAULT     (latched fault, motor off; requires healthy inputs + fresh RESET)
+
+  Freedom From Interference (FFI) invariant (enforced by check_ffi_boundary.py):
+    All 12 Modbus telemetry registers with the mb_ prefix are STRICTLY
+    WRITE-ONLY from this program (unidirectional Zone A -> Zone B dataflow).
+    Zero mb_ globals are ever read back into PLC control logic.
 *)
 
 CONFIGURATION Opta
   RESOURCE OptaCPU ON PLC
     VAR_GLOBAL
-      (* ---- Physical digital inputs I1..I8 ---- *)
+      (* ---- Physical digital inputs I1..I8 (bench verified) ---- *)
       start_in1             : BOOL;          (* I1 - Start pushbutton, NO *)
-      stop_in2              : BOOL;          (* I2 - Stop pushbutton, NO (change to NOT if NC) *)
-      estop_in3             : BOOL := TRUE;  (* I3 - E-stop rope / safety relay diagnostic, NC *)
-      drift_left_in4        : BOOL := TRUE;  (* I4 - Left belt-drift optical sensor, NC *)
-      drift_right_in5       : BOOL := TRUE;  (* I5 - Right belt-drift optical sensor, NC *)
-      overload_in6          : BOOL := TRUE;  (* I6 - Overload limit switch Omron D4MC-5040, NC *)
-      hall_drive_in7        : BOOL := TRUE;  (* I7 - Drive drum Hall sensor *)
-      hall_tail_in8         : BOOL := TRUE;  (* I8 - Tail/return drum Hall sensor *)
+      stop_in2              : BOOL;          (* I2 - Stop pushbutton, NO *)
+      estop_in3             : BOOL := TRUE;  (* I3 - Emergency rope / safety relay, NC *)
+      drift_left_in4        : BOOL := TRUE;  (* I4 - Left drift optocoupler, NC *)
+      drift_right_in5       : BOOL := TRUE;  (* I5 - Right drift optocoupler, NC *)
+      overload_in6          : BOOL := TRUE;  (* I6 - Overload switch D4MC-5040, NC *)
+      hall_drive_in7        : BOOL := TRUE;  (* I7 - Grove Hall A1101 drive drum, active-low *)
+      hall_tail_in8         : BOOL := TRUE;  (* I8 - Grove Hall A1101 tail drum, active-low *)
 
-      (* ---- Local operator controls (NOT network writable) ---- *)
-      reset_btn             : BOOL;          (* Opta USER button *)
-      manual_mode           : BOOL;          (* Local manual/jog mode selector *)
-      maint_mode            : BOOL;          (* Local maintenance lockout selector *)
+      (* ---- Local operator button (NOT network writable) ---- *)
+      reset_btn             : BOOL;          (* Opta USER button, NO *)
 
       (* ---- Physical relay outputs Q1..Q4 ---- *)
       out1                  : BOOL;          (* Q1 -> REL0 (5 s) -> REL1 motor run *)
@@ -60,16 +60,16 @@ CONFIGURATION Opta
 
       (* ---- Strictly READ-ONLY Modbus TCP registers (contracts/modbus_registers.json) ---- *)
       mb_heartbeat          : UINT;          (* Reg 0: monotonic scan counter *)
-      mb_fsm_state          : UINT;          (* Reg 1: FSM state enum 0..5 *)
+      mb_fsm_state          : UINT;          (* Reg 1: FSM state enum 0..3 *)
       mb_fault_bitmask      : UINT;          (* Reg 2: active/latched fault bits *)
       mb_first_out_fault    : UINT;          (* Reg 3: first-out fault code 0..6 *)
       mb_drive_pulse_count  : UINT;          (* Reg 4: wrapping I7 pulse count *)
       mb_tail_pulse_count   : UINT;          (* Reg 5: wrapping I8 pulse count *)
-      mb_dt_drive_ms        : UINT;          (* Reg 6: last I7 inter-pulse period, ms *)
-      mb_dt_tail_ms         : UINT;          (* Reg 7: last I8 inter-pulse period, ms *)
-      mb_slip_permille      : INT;           (* Reg 8: signed slip in 0.1% units *)
+      mb_dt_drive_ms        : UINT;          (* Reg 6: last I7 inter-pulse period [ms] *)
+      mb_dt_tail_ms         : UINT;          (* Reg 7: last I8 inter-pulse period [ms] *)
+      mb_slip_permille      : INT;           (* Reg 8: signed slip [0.1% units] *)
       mb_io_flags           : UINT;          (* Reg 9: coherent output/input-health bits *)
-      mb_scan_ms            : UINT := 10;    (* Reg 10: nominal scan interval, ms *)
+      mb_scan_ms            : UINT := 10;    (* Reg 10: nominal scan interval [ms] *)
       mb_protocol_version   : UINT := 1;     (* Reg 11: contract schema version *)
     END_VAR
 
@@ -82,8 +82,7 @@ END_CONFIGURATION
 PROGRAM conveyor_fsm
   VAR_EXTERNAL
     start_in1, stop_in2, estop_in3, drift_left_in4, drift_right_in5,
-    overload_in6, hall_drive_in7, hall_tail_in8 : BOOL;
-    reset_btn, manual_mode, maint_mode : BOOL;
+    overload_in6, hall_drive_in7, hall_tail_in8, reset_btn : BOOL;
     out1, out2, out3, out4 : BOOL;
     led1, led2, led3, led4 : BOOL;
     mb_heartbeat, mb_fsm_state, mb_fault_bitmask, mb_first_out_fault : UINT;
@@ -93,33 +92,53 @@ PROGRAM conveyor_fsm
     mb_io_flags, mb_scan_ms, mb_protocol_version : UINT;
   END_VAR
 
-  VAR
-    (* Constants *)
-    SCAN_MS         : UINT := 10;
-    PROTO_VER       : UINT := 1;
+  VAR CONSTANT
+    SCAN_MS         : UINT := 10;     (* Task Fast nominal period [ms] *)
+    PROTO_VER       : UINT := 1;      (* contracts/modbus_registers.json version *)
+    T_PRESTART      : TIME := T#5s;   (* REL0 pre-start warning delay [s] *)
+    SLIP_TRIP_MAX   : REAL := 0.15;   (* Hard PLC slip trip threshold (15%) *)
+    T_SLIP_START    : TIME := T#5s;   (* Slip monitor acceleration blanking [s] *)
+    T_SLIP_WINDOW   : TIME := T#10s;  (* Slip monitor counting window [s] *)
+    N_MIN_DRIVE     : INT  := 10;     (* Minimum drive pulses per window *)
+    BAD_WIN_TRIP    : INT  := 2;      (* Consecutive bad windows to trip *)
+    K_CAL_DEFAULT   : REAL := 1.0;    (* Placeholder; calibrate K = sum(N8)/sum(N7) in Gate 0 *)
     ST_IDLE         : UINT := 0;
     ST_PRESTART     : UINT := 1;
     ST_RUNNING      : UINT := 2;
-    ST_MANUAL       : UINT := 3;
-    ST_FAULT        : UINT := 4;
-    ST_MAINTENANCE  : UINT := 5;
+    ST_FAULT        : UINT := 3;
+    FO_NONE         : UINT := 0;
+    FO_ESTOP        : UINT := 1;
+    FO_DRIFT_LEFT   : UINT := 2;
+    FO_DRIFT_RIGHT  : UINT := 3;
+    FO_OVERLOAD     : UINT := 4;
+    FO_SLIP         : UINT := 5;
+    FO_HALL_SENSOR  : UINT := 6;
+    U16_MAX         : UINT := 65535;
+    U16_SAFE_ADD    : UINT := 65525;
+    PERMILLE_SCALE  : REAL := 10.0;
+    PERMILLE_CLAMP  : INT  := 1000;
+  END_VAR
 
-    (* Edge detectors, latches, timers, and slip FB *)
+  VAR
+    (* Edge detectors: R_TRIG for NO buttons, F_TRIG for active-low Grove A1101 *)
     startEdge       : R_TRIG;
     resetEdge       : R_TRIG;
-    edgeDrive       : R_TRIG;
-    edgeTail        : R_TRIG;
-    estopLatch      : RS;
-    driftLeftLatch  : RS;
-    driftRightLatch : RS;
-    overloadLatch   : RS;
+    edgeDrive       : F_TRIG;
+    edgeTail        : F_TRIG;
+
+    (* Fault latches & timers *)
+    rs_estop        : RS;
+    rs_drift_left   : RS;
+    rs_drift_right  : RS;
+    rs_overload     : RS;
     tPrestart       : TON;
     slipMon         : FB_SlipMonitor;
 
-    (* Internal FSM & safety state *)
+    (* Internal FSM & Watch diagnostics *)
     firstScan       : BOOL := TRUE;
     state           : UINT := 0;
     firstOut        : UINT := 0;
+    ready           : BOOL;
     faultEstop      : BOOL;
     faultDriftL     : BOOL;
     faultDriftR     : BOOL;
@@ -132,7 +151,7 @@ PROGRAM conveyor_fsm
     fm0, fm1, fm2, fm3, fm4, fm5 : UINT;
     if0, if1, if2, if3, if4, if5, if6, if7 : UINT;
 
-    (* On-PLC telemetry & timing accumulators; never read back from mb_ globals *)
+    (* On-PLC telemetry & inter-pulse period accumulators *)
     hbCounter       : UINT := 0;
     driveCount      : UINT := 0;
     tailCount       : UINT := 0;
@@ -145,127 +164,113 @@ PROGRAM conveyor_fsm
     slipPermille    : INT  := 0;
   END_VAR
 
-  (* ---- 1. Edge detection with power-up stuck-Start guard ---- *)
+  (* ---- 1. Edge detection (power-up stuck-Start guard + active-low Hall F_TRIG) ---- *)
   startEdge(CLK := start_in1 OR firstScan);
   resetEdge(CLK := reset_btn);
   edgeDrive(CLK := hall_drive_in7);
   edgeTail(CLK := hall_tail_in8);
 
-  (* ---- 2. Live fail-safe NC fault evaluation ---- *)
+  (* ---- 2. Safety faults (evaluated BEFORE Start/Stop for same-scan shutdown) ---- *)
   faultEstop    := NOT estop_in3;
   faultDriftL   := NOT drift_left_in4;
   faultDriftR   := NOT drift_right_in5;
   faultOverload := NOT overload_in6;
 
-  (* ---- 3. Slip & Hall sensor monitor (active only while in RUNNING) ---- *)
   slipMon(
     Run        := (state = ST_RUNNING),
     HallDrive  := hall_drive_in7,
     HallTail   := hall_tail_in8,
     Reset      := reset_btn,
-    K_Ratio    := 1.0,
-    SlipMax    := 0.15,
-    T_Start    := T#5s,
-    T_Window   := T#10s,
-    N_MinDrive := 10,
-    BadWindows := 2
+    K_Ratio    := K_CAL_DEFAULT,
+    SlipMax    := SLIP_TRIP_MAX,
+    T_Start    := T_SLIP_START,
+    T_Window   := T_SLIP_WINDOW,
+    N_MinDrive := N_MIN_DRIVE,
+    BadWindows := BAD_WIN_TRIP
   );
 
-  (* ---- 4. Fault latches (fresh rising-edge RESET only when cause cleared) ---- *)
-  estopLatch(S := faultEstop, R1 := resetEdge.Q AND NOT faultEstop);
-  driftLeftLatch(S := faultDriftL, R1 := resetEdge.Q AND NOT faultDriftL);
-  driftRightLatch(S := faultDriftR, R1 := resetEdge.Q AND NOT faultDriftR);
-  overloadLatch(S := faultOverload, R1 := resetEdge.Q AND NOT faultOverload);
+  rs_estop(S := faultEstop, R1 := resetEdge.Q AND NOT faultEstop);
+  rs_drift_left(S := faultDriftL, R1 := resetEdge.Q AND NOT faultDriftL);
+  rs_drift_right(S := faultDriftR, R1 := resetEdge.Q AND NOT faultDriftR);
+  rs_overload(S := faultOverload, R1 := resetEdge.Q AND NOT faultOverload);
 
-  anyFaultLatched := estopLatch.Q1 OR driftLeftLatch.Q1 OR driftRightLatch.Q1
-                     OR overloadLatch.Q1 OR slipMon.SlipAlarm OR slipMon.SensorAlarm;
+  anyFaultLatched := rs_estop.Q1 OR rs_drift_left.Q1 OR rs_drift_right.Q1
+                     OR rs_overload.Q1 OR slipMon.SlipAlarm OR slipMon.SensorAlarm;
 
-  (* ---- 5. First-out fault capture (priority: E-stop > Drift > Overload > Slip > Sensor) ---- *)
-  IF firstOut = 0 THEN
-    IF estopLatch.Q1 THEN
-      firstOut := 1;
-    ELSIF driftLeftLatch.Q1 THEN
-      firstOut := 2;
-    ELSIF driftRightLatch.Q1 THEN
-      firstOut := 3;
-    ELSIF overloadLatch.Q1 THEN
-      firstOut := 4;
+  (* First-out root-cause fault capture *)
+  IF firstOut = FO_NONE THEN
+    IF rs_estop.Q1 THEN
+      firstOut := FO_ESTOP;
+    ELSIF rs_drift_left.Q1 THEN
+      firstOut := FO_DRIFT_LEFT;
+    ELSIF rs_drift_right.Q1 THEN
+      firstOut := FO_DRIFT_RIGHT;
+    ELSIF rs_overload.Q1 THEN
+      firstOut := FO_OVERLOAD;
     ELSIF slipMon.SlipAlarm THEN
-      firstOut := 5;
+      firstOut := FO_SLIP;
     ELSIF slipMon.SensorAlarm THEN
-      firstOut := 6;
+      firstOut := FO_HALL_SENSOR;
     END_IF;
   ELSIF NOT anyFaultLatched THEN
-    firstOut := 0;
+    firstOut := FO_NONE;
   END_IF;
 
-  (* ---- 6. Pre-start warning timer (mirrors REL0 5 s hardware delay) ---- *)
-  tPrestart(IN := (state = ST_PRESTART) AND NOT anyFaultLatched AND NOT stop_in2 AND NOT maint_mode,
-            PT := T#5s);
+  (* ---- 3. Pre-start warning timer & 4-state deterministic FSM ---- *)
+  tPrestart(IN := (state = ST_PRESTART) AND NOT anyFaultLatched AND NOT stop_in2,
+            PT := T_PRESTART);
 
-  (* ---- 7. Deterministic FSM state transitions ---- *)
+  ready := NOT stop_in2 AND NOT anyFaultLatched;
+
   IF anyFaultLatched THEN
     state := ST_FAULT;
-  ELSIF maint_mode THEN
-    state := ST_MAINTENANCE;
   ELSIF state = ST_FAULT THEN
-    (* All latches cleared by valid RESET -> return safely to IDLE, never auto-start *)
-    state := ST_IDLE;
-  ELSIF state = ST_MAINTENANCE THEN
-    (* Maintenance switch released -> return safely to IDLE *)
+    (* All fault latches cleared via rising RESET -> return safely to IDLE *)
     state := ST_IDLE;
   ELSIF state = ST_IDLE THEN
-    IF NOT firstScan AND NOT stop_in2 THEN
-      IF manual_mode AND start_in1 THEN
-        state := ST_MANUAL;
-      ELSIF NOT manual_mode AND startEdge.Q THEN
-        state := ST_PRESTART;
-      END_IF;
+    IF NOT firstScan AND startEdge.Q AND ready THEN
+      state := ST_PRESTART;
     END_IF;
   ELSIF state = ST_PRESTART THEN
-    IF stop_in2 OR manual_mode THEN
+    IF stop_in2 THEN
       state := ST_IDLE;
     ELSIF tPrestart.Q THEN
       state := ST_RUNNING;
     END_IF;
   ELSIF state = ST_RUNNING THEN
-    IF stop_in2 OR manual_mode THEN
-      state := ST_IDLE;
-    END_IF;
-  ELSIF state = ST_MANUAL THEN
-    IF stop_in2 OR NOT manual_mode OR NOT start_in1 THEN
+    IF stop_in2 THEN
       state := ST_IDLE;
     END_IF;
   END_IF;
 
-  (* ---- 8. Physical relay & LED outputs (single unconditional write per coil) ---- *)
-  runCmd := (state = ST_PRESTART) OR (state = ST_RUNNING) OR (state = ST_MANUAL);
-  motorActive := (state = ST_RUNNING) OR (state = ST_MANUAL);
+  (* ---- 4. Physical relay & LED outputs (single unconditional write per coil) ---- *)
+  runCmd := (state = ST_PRESTART) OR (state = ST_RUNNING);
+  motorActive := (state = ST_RUNNING);
 
   out1 := runCmd;
   led1 := runCmd;
-  out2 := estopLatch.Q1;
-  led2 := estopLatch.Q1;
-  out3 := driftLeftLatch.Q1 OR driftRightLatch.Q1;
-  led3 := driftLeftLatch.Q1 OR driftRightLatch.Q1;
-  out4 := overloadLatch.Q1 OR slipMon.SlipAlarm OR slipMon.SensorAlarm;
-  led4 := overloadLatch.Q1 OR slipMon.SlipAlarm OR slipMon.SensorAlarm;
+  out2 := rs_estop.Q1;
+  led2 := rs_estop.Q1;
+  out3 := rs_drift_left.Q1 OR rs_drift_right.Q1;
+  led3 := rs_drift_left.Q1 OR rs_drift_right.Q1;
+  out4 := rs_overload.Q1 OR slipMon.SlipAlarm OR slipMon.SensorAlarm;
+  led4 := rs_overload.Q1 OR slipMon.SlipAlarm OR slipMon.SensorAlarm;
 
-  (* ---- 9. On-PLC Hall pulse counting & inter-pulse period measurement ---- *)
+  (* ---- 5. On-PLC Hall pulse counting & network-jitter-free inter-pulse periods ---- *)
   IF runCmd THEN
-    IF ageDriveMs <= 65525 THEN
+    IF ageDriveMs <= U16_SAFE_ADD THEN
       ageDriveMs := ageDriveMs + SCAN_MS;
     ELSE
-      ageDriveMs := 65535;
+      ageDriveMs := U16_MAX;
     END_IF;
-    IF ageTailMs <= 65525 THEN
+    IF ageTailMs <= U16_SAFE_ADD THEN
       ageTailMs := ageTailMs + SCAN_MS;
     ELSE
-      ageTailMs := 65535;
+      ageTailMs := U16_MAX;
     END_IF;
 
     IF edgeDrive.Q THEN
-      IF driveCount >= 65535 THEN
+      IF driveCount >= U16_MAX THEN
         driveCount := 0;
       ELSE
         driveCount := driveCount + 1;
@@ -278,7 +283,7 @@ PROGRAM conveyor_fsm
     END_IF;
 
     IF edgeTail.Q THEN
-      IF tailCount >= 65535 THEN
+      IF tailCount >= U16_MAX THEN
         tailCount := 0;
       ELSE
         tailCount := tailCount + 1;
@@ -298,19 +303,19 @@ PROGRAM conveyor_fsm
     seenTail   := FALSE;
   END_IF;
 
-  (* ---- 10. Assemble telemetry bitmasks & clamped slip permille ---- *)
-  IF estopLatch.Q1       THEN fm0 := 1;  ELSE fm0 := 0; END_IF;
-  IF driftLeftLatch.Q1   THEN fm1 := 2;  ELSE fm1 := 0; END_IF;
-  IF driftRightLatch.Q1  THEN fm2 := 4;  ELSE fm2 := 0; END_IF;
-  IF overloadLatch.Q1    THEN fm3 := 8;  ELSE fm3 := 0; END_IF;
+  (* ---- 6. Telemetry bitmasks, clamped slip permille & heartbeat ---- *)
+  IF rs_estop.Q1         THEN fm0 := 1;  ELSE fm0 := 0; END_IF;
+  IF rs_drift_left.Q1    THEN fm1 := 2;  ELSE fm1 := 0; END_IF;
+  IF rs_drift_right.Q1   THEN fm2 := 4;  ELSE fm2 := 0; END_IF;
+  IF rs_overload.Q1      THEN fm3 := 8;  ELSE fm3 := 0; END_IF;
   IF slipMon.SlipAlarm   THEN fm4 := 16; ELSE fm4 := 0; END_IF;
   IF slipMon.SensorAlarm THEN fm5 := 32; ELSE fm5 := 0; END_IF;
   faultMask := fm0 + fm1 + fm2 + fm3 + fm4 + fm5;
 
   IF runCmd                                                          THEN if0 := 1;   ELSE if0 := 0; END_IF;
-  IF estopLatch.Q1                                                   THEN if1 := 2;   ELSE if1 := 0; END_IF;
-  IF driftLeftLatch.Q1 OR driftRightLatch.Q1                         THEN if2 := 4;   ELSE if2 := 0; END_IF;
-  IF overloadLatch.Q1 OR slipMon.SlipAlarm OR slipMon.SensorAlarm    THEN if3 := 8;   ELSE if3 := 0; END_IF;
+  IF rs_estop.Q1                                                     THEN if1 := 2;   ELSE if1 := 0; END_IF;
+  IF rs_drift_left.Q1 OR rs_drift_right.Q1                           THEN if2 := 4;   ELSE if2 := 0; END_IF;
+  IF rs_overload.Q1 OR slipMon.SlipAlarm OR slipMon.SensorAlarm      THEN if3 := 8;   ELSE if3 := 0; END_IF;
   IF state = ST_PRESTART                                             THEN if4 := 16;  ELSE if4 := 0; END_IF;
   IF estop_in3                                                       THEN if5 := 32;  ELSE if5 := 0; END_IF;
   IF overload_in6                                                    THEN if6 := 64;  ELSE if6 := 0; END_IF;
@@ -318,23 +323,23 @@ PROGRAM conveyor_fsm
   ioFlags := if0 + if1 + if2 + if3 + if4 + if5 + if6 + if7;
 
   IF motorActive THEN
-    slipPermille := REAL_TO_INT(slipMon.SlipPct * 10.0);
-    IF slipPermille > 1000 THEN
-      slipPermille := 1000;
-    ELSIF slipPermille < -1000 THEN
-      slipPermille := -1000;
+    slipPermille := REAL_TO_INT(slipMon.SlipPct * PERMILLE_SCALE);
+    IF slipPermille > PERMILLE_CLAMP THEN
+      slipPermille := PERMILLE_CLAMP;
+    ELSIF slipPermille < -PERMILLE_CLAMP THEN
+      slipPermille := -PERMILLE_CLAMP;
     END_IF;
   ELSE
     slipPermille := 0;
   END_IF;
 
-  IF hbCounter >= 65535 THEN
+  IF hbCounter >= U16_MAX THEN
     hbCounter := 0;
   ELSE
     hbCounter := hbCounter + 1;
   END_IF;
 
-  (* ---- 11. Unidirectional READ-ONLY Modbus register publication (Zone A -> Zone B) ---- *)
+  (* ---- 7. Unidirectional READ-ONLY Modbus publication (Zone A -> Zone B) ---- *)
   mb_heartbeat         := hbCounter;
   mb_fsm_state         := state;
   mb_fault_bitmask     := faultMask;

@@ -54,7 +54,7 @@ jobs:
       - name: Strict IEC 61131-3 ST lint (Zone A)
         run: |
           python tools/st_check.py --strict zone_a_plc/src/slip_monitor.st
-          python tools/st_check.py --strict --input reset_btn --input manual_mode --input maint_mode zone_a_plc/src/slip_monitor.st zone_a_plc/src/conveyor_fsm.st
+          python tools/st_check.py --strict --input reset_btn zone_a_plc/src/slip_monitor.st zone_a_plc/src/conveyor_fsm.st
           python tools/st_check.py --strict --input reset_btn zone_a_plc/src/conveyor_estop.st
       - name: Strict OpenPLC plant project lint
         run: python tools/openplc_project.py --strict sim/openplc/conveyor_plant

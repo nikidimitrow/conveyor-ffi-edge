@@ -20,8 +20,8 @@ SLIP_ST = os.path.join(ROOT, "zone_a_plc", "src", "slip_monitor.st")
 
 def run_pulses(mon, duration_ms, f_drive_hz, f_tail_hz, dt_ms=10, run=True, reset=False):
     for t in range(0, duration_ms, dt_ms):
-        hd = (t % int(round(1000.0 / f_drive_hz))) < int(round(300.0 / f_drive_hz)) if f_drive_hz > 0 else False
-        ht = (t % int(round(1000.0 / f_tail_hz))) < int(round(300.0 / f_tail_hz)) if f_tail_hz > 0 else False
+        hd = not ((t % int(round(1000.0 / f_drive_hz))) < int(round(300.0 / f_drive_hz))) if f_drive_hz > 0 else True
+        ht = not ((t % int(round(1000.0 / f_tail_hz))) < int(round(300.0 / f_tail_hz))) if f_tail_hz > 0 else True
         mon.scan(run=run, hall_drive=hd, hall_tail=ht, reset=reset, dt_ms=dt_ms)
 
 
@@ -39,12 +39,12 @@ class TestSlipModel(unittest.TestCase):
         self.assertTrue(m.slip_alarm)
         self.assertTrue(m.stop_request)
         # Held reset across stop cannot auto-clear
-        m.scan(run=True, hall_drive=False, hall_tail=False, reset=True)
-        m.scan(run=False, hall_drive=False, hall_tail=False, reset=True)
+        m.scan(run=True, hall_drive=True, hall_tail=True, reset=True)
+        m.scan(run=False, hall_drive=True, hall_tail=True, reset=True)
         self.assertTrue(m.slip_alarm)
         # Fresh rising edge while stopped clears
-        m.scan(run=False, hall_drive=False, hall_tail=False, reset=False)
-        m.scan(run=False, hall_drive=False, hall_tail=False, reset=True)
+        m.scan(run=False, hall_drive=True, hall_tail=True, reset=False)
+        m.scan(run=False, hall_drive=True, hall_tail=True, reset=True)
         self.assertFalse(m.slip_alarm)
 
     def test_dead_drive_sensor_triggers_sensor_alarm(self):
@@ -60,8 +60,8 @@ class TestSlipModel(unittest.TestCase):
         sim.vars["N_MinDrive"] = 5
         for step in range(1400):
             t = step * 10
-            hd = (t % 500) < 150
-            ht = (t % 750) < 200  # ~33% slip
+            hd = not ((t % 500) < 150)
+            ht = not ((t % 750) < 200)  # ~33% slip, active-low
             sim.scan(dt_ms=10, Run=True, HallDrive=hd, HallTail=ht, Reset=False)
         self.assertTrue(sim["SlipAlarm"])
         self.assertFalse(sim["SensorAlarm"])

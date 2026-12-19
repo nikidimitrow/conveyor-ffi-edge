@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
 //! Zone B CLI daemon (`conveyor-edge-daemon`):
-//!   * `poll`     — read-only Modbus TCP (FC03) poller + SHA-256 CSV logger + live advisory output
+//!   * `probe`    — one-shot read-only Modbus TCP (FC03/FC04) register inspector for Gate 0 discovery
+//!   * `poll`     — read-only Modbus TCP (FC03/FC04) poller + SHA-256 CSV logger + live advisory output
 //!   * `replay`   — offline CSV replay through `anomaly-core` (emits JSON summary for parity & eval)
 //!   * `selftest` — in-process loopback Modbus TCP FC03 + SHA-256 + anomaly-core verification
 
@@ -29,7 +30,8 @@ fn usage() {
     eprintln!(
         "conveyor-edge-daemon (Zone B strictly READ-ONLY telemetry & advisory ML)\n\
          Usage:\n\
-           conveyor-edge-daemon poll --addr HOST:PORT --out DIR [--unit-id 1] [--hz 20] [--label baseline_cold] [--day day_01] [--max-samples 6000]\n\
+           conveyor-edge-daemon probe --addr HOST:PORT [--unit-id 1] [--fc 3|4] [--start-addr 0] [--count 12]\n\
+           conveyor-edge-daemon poll --addr HOST:PORT --out DIR [--unit-id 1] [--fc 3|4] [--start-addr 0] [--hz 20] [--label baseline_cold] [--day day_01] [--max-samples 6000]\n\
            conveyor-edge-daemon replay --csv PATH [--k-cal 1.0] [--window 16] [--slip-thresh 0.03] [--ood-cv 0.12]\n\
            conveyor-edge-daemon selftest"
     );
@@ -37,6 +39,24 @@ fn usage() {
 
 fn parse_arg(args: &[String], flag: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
+}
+
+fn parse_read_fc(args: &[String]) -> Result<(u8, ReadFunctionCode), String> {
+    let fc_num: u8 = parse_arg(args, "--fc")
+        .as_deref()
+        .unwrap_or("3")
+        .parse()
+        .map_err(|e| format!("invalid --fc: {e}"))?;
+    let fc = match fc_num {
+        3 => ReadFunctionCode::ReadHoldingRegisters,
+        4 => ReadFunctionCode::ReadInputRegisters,
+        other => {
+            return Err(format!(
+                "FFI violation: --fc {other} is forbidden (only read-only 3=FC03 or 4=FC04 allowed)"
+            ));
+        }
+    };
+    Ok((fc_num, fc))
 }
 
 fn cmd_poll(args: &[String]) -> Result<(), String> {
@@ -47,6 +67,12 @@ fn cmd_poll(args: &[String]) -> Result<(), String> {
         .unwrap_or("1")
         .parse()
         .map_err(|e| format!("invalid --unit-id: {e}"))?;
+    let (_, fc) = parse_read_fc(args)?;
+    let start_addr: u16 = parse_arg(args, "--start-addr")
+        .as_deref()
+        .unwrap_or("0")
+        .parse()
+        .map_err(|e| format!("invalid --start-addr: {e}"))?;
     let hz: u32 = parse_arg(args, "--hz")
         .as_deref()
         .unwrap_or("20")
@@ -65,13 +91,8 @@ fn cmd_poll(args: &[String]) -> Result<(), String> {
 
     let period = Duration::from_millis(1000 / u64::from(hz));
     let expected_scans = ((1000 / hz) / 10).max(1) as u16;
-    let mut client = ModbusRoClient::connect(
-        &addr,
-        unit_id,
-        ReadFunctionCode::ReadHoldingRegisters,
-        Duration::from_secs(2),
-    )
-    .map_err(|e| format!("connect {addr}: {e}"))?;
+    let mut client = ModbusRoClient::connect(&addr, unit_id, fc, Duration::from_secs(2))
+        .map_err(|e| format!("connect {addr}: {e}"))?;
 
     let session_id = format!("sess_{}", now_epoch_ms());
     let mut writer = SessionWriter::create(
@@ -91,7 +112,7 @@ fn cmd_poll(args: &[String]) -> Result<(), String> {
 
     for seq in 0..max_samples {
         let frame = client
-            .read_telemetry_frame()
+            .read_telemetry_frame_at(start_addr)
             .map_err(|e| format!("poll seq {seq}: {e}"))?;
         let missed = match hb.observe(frame.heartbeat) {
             HeartbeatHealth::Dropped { missed_polls, .. } => missed_polls,
@@ -298,6 +319,55 @@ fn cmd_selftest() -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_probe(args: &[String]) -> Result<(), String> {
+    let addr = parse_arg(args, "--addr").ok_or("missing --addr HOST:PORT")?;
+    let unit_id: u8 = parse_arg(args, "--unit-id")
+        .as_deref()
+        .unwrap_or("1")
+        .parse()
+        .map_err(|e| format!("invalid --unit-id: {e}"))?;
+    let (fc_num, fc) = parse_read_fc(args)?;
+    let start_addr: u16 = parse_arg(args, "--start-addr")
+        .as_deref()
+        .unwrap_or("0")
+        .parse()
+        .map_err(|e| format!("invalid --start-addr: {e}"))?;
+    let count: u16 = parse_arg(args, "--count")
+        .as_deref()
+        .unwrap_or("12")
+        .parse()
+        .map_err(|e| format!("invalid --count: {e}"))?;
+
+    let mut client = ModbusRoClient::connect(&addr, unit_id, fc, Duration::from_secs(2))
+        .map_err(|e| format!("connect {addr}: {e}"))?;
+    let regs = client
+        .read_registers(start_addr, count)
+        .map_err(|e| format!("probe fc={fc_num} start={start_addr} count={count}: {e}"))?;
+
+    let pairs: Vec<String> = regs
+        .iter()
+        .enumerate()
+        .map(|(i, &val)| {
+            format!(
+                "{{\"addr\":{},\"u16\":{},\"i16\":{},\"hex\":\"0x{:04x}\"}}",
+                start_addr as usize + i,
+                val,
+                val as i16,
+                val
+            )
+        })
+        .collect();
+    println!(
+        "{{\"fc\":{},\"unit_id\":{},\"start_addr\":{},\"count\":{},\"registers\":[{}]}}",
+        fc_num,
+        unit_id,
+        start_addr,
+        regs.len(),
+        pairs.join(","),
+    );
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -306,6 +376,7 @@ fn main() {
     };
 
     let result = match cmd {
+        "probe" => cmd_probe(&args[2..]),
         "poll" => cmd_poll(&args[2..]),
         "replay" => cmd_replay(&args[2..]),
         "selftest" => cmd_selftest(),
@@ -318,5 +389,67 @@ fn main() {
     if let Err(err) = result {
         eprintln!("ERROR: {err}");
         process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vec_args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn parse_read_fc_allows_only_fc03_and_fc04() {
+        assert_eq!(
+            parse_read_fc(&vec_args(&[])).unwrap(),
+            (3, ReadFunctionCode::ReadHoldingRegisters)
+        );
+        assert_eq!(
+            parse_read_fc(&vec_args(&["--fc", "4"])).unwrap(),
+            (4, ReadFunctionCode::ReadInputRegisters)
+        );
+        for forbidden in ["5", "6", "15", "16"] {
+            let err = parse_read_fc(&vec_args(&["--fc", forbidden])).unwrap_err();
+            assert!(err.contains("FFI violation"), "unexpected err: {err}");
+        }
+    }
+
+    #[test]
+    fn cmd_probe_reads_non_zero_start_addr_over_loopback() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut req = [0u8; 12];
+            sock.read_exact(&mut req).unwrap();
+            assert_eq!(req[7], 0x04);
+            assert_eq!(u16::from_be_bytes([req[8], req[9]]), 16384);
+            assert_eq!(u16::from_be_bytes([req[10], req[11]]), 2);
+            let mut resp = Vec::with_capacity(13);
+            resp.extend_from_slice(&req[0..2]);
+            resp.extend_from_slice(&0u16.to_be_bytes());
+            resp.extend_from_slice(&7u16.to_be_bytes());
+            resp.push(req[6]);
+            resp.push(0x04);
+            resp.push(4);
+            resp.extend_from_slice(&42u16.to_be_bytes());
+            resp.extend_from_slice(&0x0001u16.to_be_bytes());
+            sock.write_all(&resp).unwrap();
+        });
+
+        let args = vec_args(&[
+            "--addr",
+            &addr.to_string(),
+            "--fc",
+            "4",
+            "--start-addr",
+            "16384",
+            "--count",
+            "2",
+        ]);
+        cmd_probe(&args).unwrap();
+        srv.join().unwrap();
     }
 }

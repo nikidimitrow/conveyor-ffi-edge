@@ -13,25 +13,30 @@ With `conveyor_fsm.st` (or baseline `opta73_fixed`) loaded and the belt running 
 - [ ] Trigger left drift optocoupler (`I4`, NC → `FALSE`) and right drift (`I5`, NC → `FALSE`) individually → verify immediate stop, `out3`/`LED3` latch, `mb_first_out_fault = 2 / 3`, and no auto-restart.
 - [ ] Identify and label physical relay positions `2` and `3` (`REL2` vs `REL3`) by triggering only `I3`.
 
-## Check 2 — Empirical Hall Sensor Voltage & Pulse-Width Audit (`I7`, `I8`)
+## Check 2 — Empirical Hall Sensor Voltage, Polarity & Pulse-Width Audit (`I7`, `I8`)
 
-Resolves the Arduino Opta input deadband (`4.0–5.9 V`) and scan-aliasing question (`P10`):
+Resolves the Arduino Opta input deadband (`4.0–5.9 V`), `Allegro A1101` polarity, and scan-aliasing question (`P10`, see [`safety/hardware_spec.md`](../safety/hardware_spec.md#4-hall-pulse-aliasing-quantization--calibration-physics-critical-for-ml)):
 
-- [ ] Measure voltage at `I7` and `I8` (with respect to Opta `GND`) both at rest (no magnet) and with magnet aligned directly under the Grove Hall sensor:
-  - **Pass criterion:** `V_low ≤ 4.0 V` AND `V_high ≥ 5.9 V` (strictly outside the `4.0–5.9 V` undefined zone).
+- [ ] Measure voltage at `I7` and `I8` (with respect to Opta `GND`) both at rest (no magnet → `TRUE`) and with magnet south pole aligned directly under the Seeed Grove `Allegro A1101` sensor (`FALSE`):
+  - **Pass criterion:** `V_low ≤ 4.0 V` AND `V_high ≥ 5.9 V` (strictly outside Opta's `4.0–5.9 V` undefined deadband).
 - [ ] With belt running at nominal `110 V` speed, measure with multimeter/oscilloscope (and Opta Watch):
   - Actual drive & tail drum RPM (`n_drive`, `n_tail`) and drum diameters (`D_drive`, `D_tail`)
-  - Number of magnets `m` per drum and calibrated zero-slip ratio `k_cal = n_tail / n_drive`
-  - True pulse width `t_high` and gap `t_low` in milliseconds:
-    - If `min(t_high, t_low) >= 30 ms` (`>= 3 × 10 ms` scan cycles): PLC `Task Fast` edge counting is lossless.
+  - Number of magnets `m` per drum and empirical zero-slip ratio over 3 runs (`≥ 1 min` each): `k_cal = sum(N8) / sum(N7)`
+  - True active-low pulse width `t_low` and high gap `t_high` in milliseconds:
+    - If `min(t_low, t_high) >= 30 ms` (`>= 3 × 10 ms` scan cycles): PLC `Task Fast` `F_TRIG` counting is lossless.
     - If `< 30 ms`: enable interrupt/high-speed counting in the Opta sketch and pass counts via shared variables.
 
-## Check 3 — Ethernet Modbus TCP Read-Only Smoke Test
+## Check 3 — Ethernet Modbus TCP Read-Only Probe & Smoke Test
 
 - [ ] Connect `RJ-45` Ethernet cable from `Arduino Opta WiFi (AFX00002)` to edge Linux PC (static LAN subnet, port `502`).
-- [ ] Run Zone B self-test and a 60-second read-only poll:
+- [ ] First discover/verify the exact Opta PLC IDE Modbus register base address & function code (`FC03` vs `FC04`) using `probe`:
   ```bash
   cargo run --manifest-path zone_b_edge/Cargo.toml --bin conveyor-edge-daemon -- selftest
+  cargo run --manifest-path zone_b_edge/Cargo.toml --bin conveyor-edge-daemon -- \
+    probe --addr <OPTA_IP>:502 --unit-id 1 --fc 3 --start-addr 0 --count 12
+  ```
+- [ ] Once the base address is confirmed (and `contracts/modbus_registers.json` updated if Opta uses a non-zero offset), run a 60-second read-only poll:
+  ```bash
   cargo run --manifest-path zone_b_edge/Cargo.toml --bin conveyor-edge-daemon -- \
     poll --addr <OPTA_IP>:502 --unit-id 1 --hz 20 \
     --out runs/gate0_smoke --label commissioning_gate0 --day day_00 --max-samples 1200

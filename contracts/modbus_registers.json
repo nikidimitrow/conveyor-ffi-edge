@@ -11,15 +11,14 @@
     "recommended_poll_hz_min": 20,
     "recommended_poll_hz_max": 50,
     "atomic_block_start": 0,
-    "atomic_block_count": 12
+    "atomic_block_count": 12,
+    "address_offset_status": "provisional — verify Opta PLC IDE base holding-register offset during Gate 0 using `conveyor-edge-daemon probe`"
   },
   "fsm_states": {
     "0": "IDLE",
     "1": "PRESTART",
     "2": "RUNNING",
-    "3": "MANUAL",
-    "4": "FAULT",
-    "5": "MAINTENANCE"
+    "3": "FAULT"
   },
   "first_out_codes": {
     "0": "NONE",
@@ -67,7 +66,7 @@
       "rust_type": "u16",
       "access": "RO",
       "unit": "enum",
-      "description": "Deterministic PLC state machine code (0=IDLE, 1=PRESTART, 2=RUNNING, 3=MANUAL, 4=FAULT, 5=MAINTENANCE)."
+      "description": "Deterministic PLC state code (0=IDLE, 1=PRESTART, 2=RUNNING, 3=FAULT)."
     },
     {
       "address": 2,

@@ -35,7 +35,7 @@ class TestZoneAFsm(unittest.TestCase):
 
     def test_strict_lint_zero_warnings(self):
         ast = st_check.load([SLIP_ST, FSM_ST])
-        rep = st_check.lint(ast, ("reset_btn", "manual_mode", "maint_mode"))
+        rep = st_check.lint(ast, ("reset_btn",))
         self.assertEqual(rep.count("ERROR") + rep.count("WARNING"), 0, rep.text())
 
     def test_power_up_idle_and_stuck_start_rejected(self):
@@ -74,7 +74,7 @@ class TestZoneAFsm(unittest.TestCase):
 
         # Overload trips first (first_out = 4)
         sim.scan(overload_in6=False)
-        self.assertEqual(sim["mb_fsm_state"], 4)  # FAULT
+        self.assertEqual(sim["mb_fsm_state"], 3)  # FAULT
         self.assertFalse(sim["out1"])
         self.assertTrue(sim["out4"])
         self.assertEqual(sim["mb_first_out_fault"], 4)
@@ -87,11 +87,11 @@ class TestZoneAFsm(unittest.TestCase):
 
         # Holding RESET while faults active cannot clear latches
         sim.run_for(50, reset_btn=True)
-        self.assertEqual(sim["mb_fsm_state"], 4)
+        self.assertEqual(sim["mb_fsm_state"], 3)
 
         # Clear inputs while RESET is still held -> must NOT clear without fresh rising edge
         sim.run_for(50, overload_in6=True, estop_in3=True, reset_btn=True)
-        self.assertEqual(sim["mb_fsm_state"], 4)
+        self.assertEqual(sim["mb_fsm_state"], 3)
 
         # Release and press RESET freshly -> returns to IDLE, never auto-starts
         sim.scan(reset_btn=False)
@@ -102,35 +102,18 @@ class TestZoneAFsm(unittest.TestCase):
         self.assertEqual(sim["mb_fault_bitmask"], 0)
         self.assertFalse(sim["out1"])
 
-    def test_manual_jog_and_maintenance_lockout(self):
-        sim = make_fsm()
-        sim.run_for(50)
-        # Maintenance locks out start
-        sim.run_for(50, maint_mode=True, start_in1=True)
-        self.assertEqual(sim["mb_fsm_state"], 5)  # MAINTENANCE
-        self.assertFalse(sim["out1"])
-        sim.run_for(30, maint_mode=False, start_in1=False)
-        self.assertEqual(sim["mb_fsm_state"], 0)
-
-        # Manual jog runs only while start_in1 is held
-        sim.run_for(40, manual_mode=True, start_in1=True)
-        self.assertEqual(sim["mb_fsm_state"], 3)  # MANUAL
-        self.assertTrue(sim["out1"])
-        sim.run_for(20, manual_mode=True, start_in1=False)
-        self.assertEqual(sim["mb_fsm_state"], 0)
-        self.assertFalse(sim["out1"])
-
-    def test_on_plc_hall_pulse_period_measurement(self):
+    def test_on_plc_active_low_hall_pulse_period_measurement(self):
         sim = make_fsm()
         sim.run_for(50)
         pulse_input(sim, "start_in1")
         sim.run_for(5100)
         self.assertEqual(sim["mb_fsm_state"], 2)
 
-        # Feed 500 ms period on I7 (drive) and 600 ms period on I8 (tail)
+        # Active-low Seeed Grove Hall (TRUE at rest, short FALSE pulse):
+        # 500 ms period on I7 (drive), 600 ms period on I8 (tail)
         for step in range(250):  # 2.5 s at 10 ms/scan
-            h7 = (step % 50) < 15
-            h8 = (step % 60) < 15
+            h7 = not ((step % 50) < 15)
+            h8 = not ((step % 60) < 15)
             sim.scan(hall_drive_in7=h7, hall_tail_in8=h8)
 
         self.assertGreaterEqual(sim["mb_drive_pulse_count"], 4)
@@ -160,6 +143,7 @@ class TestZoneAEstop(unittest.TestCase):
         sim.scan(estop_in3=False)
         self.assertFalse(sim["out1"])
         self.assertTrue(sim["out2"])
+        self.assertEqual(sim["stop_reason"], 1)
 
 
 if __name__ == "__main__":

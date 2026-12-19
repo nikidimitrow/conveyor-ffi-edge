@@ -52,8 +52,8 @@ def write_synthetic_session(path):
         add(2, 0, 0, 860, 900, 44)
     # 3. Single skipped-magnet OOD glitch (dt_tail doubles) -> OOD_HIGH_JITTER!
     add(2, 0, 0, 860, 1720, 500)
-    # 4. Hard PLC slip fault trips later
-    add(4, 16, 5, 0, 0, 180)
+    # 4. Hard PLC slip fault trips later (ST_FAULT = 3)
+    add(3, 16, 5, 0, 0, 180)
 
     with open(path, "w", encoding="utf-8") as f:
         f.write(CSV_HEADER)

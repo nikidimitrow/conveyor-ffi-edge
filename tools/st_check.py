@@ -347,13 +347,19 @@ class Parser:
             "input": {},
             "output": {},
             "local": {},
+            "constants": set(),
             "body": [],
         }
         while self.peek().val in ("VAR_EXTERNAL", "VAR", "VAR_INPUT", "VAR_OUTPUT"):
             section = self.take().val
+            is_const = section == "VAR" and self.at("CONSTANT")
+            if is_const:
+                self.take("CONSTANT")
             for n, typ, line, init in self.decls():
                 if any(n in unit[sec] for sec in ("external", "input", "output", "local")):
                     raise STError("line %d: duplicate declaration %s" % (line, n))
+                if is_const and init is None:
+                    raise STError("line %d: VAR CONSTANT %s must have an initialiser" % (line, n))
                 sec_key = {
                     "VAR_EXTERNAL": "external",
                     "VAR_INPUT": "input",
@@ -361,6 +367,8 @@ class Parser:
                     "VAR": "local",
                 }[section]
                 unit[sec_key][n] = (typ, line, init)
+                if is_const:
+                    unit["constants"].add(n)
         unit["body"] = self.stmts((end_kw,))
         self.take(end_kw)
         target_dict[name] = unit
@@ -745,6 +753,8 @@ def lint(ast, extra_inputs=(), plant_programs=()):
                     if fb_signature(t, ast) is not None:
                         rep.add("ERROR", line, "assignment to FB instance %s" % name)
                         continue
+                    if name in prog.get("constants", ()):
+                        rep.add("ERROR", line, "assignment to VAR CONSTANT %s" % name)
                     if name in inp:
                         rep.add("WARNING", line, "function block writes its VAR_INPUT %s" % name)
                     check_assign_type(rep, name, t, et, line)

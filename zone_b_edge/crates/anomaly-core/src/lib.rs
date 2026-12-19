@@ -46,14 +46,19 @@ impl AdvisoryStatus {
     }
 }
 
-/// Detector thresholds (calibrated on physical Gate 0 + 3-day baseline).
+/// Detector thresholds.
+///
+/// NOTE (`v0.1` pre-Gate-0): `Default::default()` values are **uncalibrated
+/// placeholders** for offline feature/parity testing only. Real `k_cal` and
+/// thresholds MUST be fitted via Leave-One-Day-Out validation on physical
+/// bench recordings after Gate 0 (`v0.2`).
 #[derive(Debug, Clone, Copy)]
 pub struct DetectorConfig {
-    /// Calibrated drum ratio `k_cal = (n_tail / n_drive)` at zero slip.
+    /// Calibrated drum ratio `k_cal = sum(N8) / sum(N7)` at zero slip.
     pub k_cal: f64,
     /// Rolling window size in telemetry samples.
     pub window_size: usize,
-    /// Advisory micro-slip threshold (default 0.03 = 3%, vs 15% hard PLC alarm).
+    /// Advisory micro-slip threshold (placeholder 0.03 = 3%; tune in v0.2).
     pub early_slip_threshold: f64,
     /// Inter-pulse jitter CV threshold distinguishing OOD sensor glitches from smooth slip.
     pub ood_jitter_cv_threshold: f64,
@@ -155,8 +160,8 @@ impl WindowDetector {
     }
 
     pub fn update(&mut self, frame: &TelemetryFrame) -> AdvisoryAssessment {
-        // FSM state 4 = FAULT, or any latched fault bitmask
-        if frame.fsm_state == 4 || frame.fault_bitmask != 0 {
+        // FSM state 3 = FAULT (0=IDLE, 1=PRESTART, 2=RUNNING, 3=FAULT), or any fault bit
+        if frame.fsm_state == 3 || frame.fault_bitmask != 0 {
             self.reset();
             return AdvisoryAssessment {
                 status: AdvisoryStatus::PlcFaultActive,

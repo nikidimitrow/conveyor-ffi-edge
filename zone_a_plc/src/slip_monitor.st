@@ -3,28 +3,37 @@
   ------------------------------------------------------------------------
   Zone A (Hard Real-Time Safety, Arduino Opta IEC 61131-3 ST).
 
+  Mounted sensors (bench verified): Seeed Grove Hall (Allegro A1101),
+  active-low output (TRUE at rest, short FALSE pulse when a south magnet pole
+  passes the sensor). Pulses are therefore counted on falling edges (F_TRIG,
+  TRUE -> FALSE).
+
   Algorithm (one call per PLC scan):
-    * Rising edges of HallDrive (I7) and HallTail (I8) are counted.
-      (Counting one edge per revolution segment gives identical pulse counts
-      for both active-high and active-low Hall sensors.)
-    * Monitoring activates only when Run is TRUE and T_Start has elapsed
-      so start-up acceleration does not trigger false trips.
-    * Every T_Window the counts are compared:
+    * Monitoring activates when Run is TRUE and T_Start has elapsed.
+    * Every T_Window the falling-edge counts are compared:
         slip = 1.0 - (N_tail / N_drive) / K_Ratio
-    * If N_drive < N_MinDrive -> SensorAlarm latches (fail-safe broken wire /
+    * N_drive < N_MinDrive -> SensorAlarm latches (fail-safe broken wire /
       stalled drive detection).
-    * If slip > SlipMax for BadWindows consecutive windows -> SlipAlarm latches.
+    * slip > SlipMax for BadWindows consecutive windows -> SlipAlarm latches.
     * Both alarms latch; only a fresh rising edge on Reset while Run is FALSE
-      clears them (a held/stuck Reset button cannot auto-clear a trip).
+      clears them.
+
+  Timing notes:
+    * P10 aliasing rule: pulse width and gap must exceed >= 3 PLC scans
+      (>= 30 ms at 10 ms Task Fast).
+    * R-10 TON self-reset offset: calling tWindow once per scan uses 1 scan
+      with IN=FALSE after Q pulses, making subsequent windows T_Window + 2 scans
+      (10,020 ms instead of 10,000 ms at 10 ms scan). For ML velocity features,
+      use on-PLC inter-pulse periods (mb_dt_drive_ms, mb_dt_tail_ms).
 *)
 
 FUNCTION_BLOCK FB_SlipMonitor
   VAR_INPUT
     Run          : BOOL;               (* Belt commanded to run *)
-    HallDrive    : BOOL;               (* I7: drive drum / reducer shaft *)
-    HallTail     : BOOL;               (* I8: tail (return) drum *)
+    HallDrive    : BOOL;               (* I7: drive drum Hall sensor, active-low *)
+    HallTail     : BOOL;               (* I8: tail drum Hall sensor, active-low *)
     Reset        : BOOL;               (* Rising edge clears alarms while stopped *)
-    K_Ratio      : REAL := 1.0;        (* Calibrated n_tail / n_drive without slip *)
+    K_Ratio      : REAL := 1.0;        (* Calibrated sum(N8)/sum(N7) without slip *)
     SlipMax      : REAL := 0.15;       (* Hard PLC trip threshold: 15% *)
     T_Start      : TIME := T#5s;       (* Start-up acceleration blanking *)
     T_Window     : TIME := T#10s;      (* Counting window *)
@@ -34,14 +43,19 @@ FUNCTION_BLOCK FB_SlipMonitor
   VAR_OUTPUT
     SlipAlarm    : BOOL;
     SensorAlarm  : BOOL;
-    SlipPct      : REAL;               (* Last measured slip in % *)
+    SlipPct      : REAL;               (* Last measured slip [%] *)
     N_DriveLast  : INT;
     N_TailLast   : INT;
   END_VAR
+  VAR CONSTANT
+    ONE_REAL     : REAL := 1.0;
+    ZERO_REAL    : REAL := 0.0;
+    PCT_SCALE    : REAL := 100.0;
+  END_VAR
   VAR
-    edgeDrive    : R_TRIG;
-    edgeTail     : R_TRIG;
-    edgeReset    : R_TRIG;
+    edgeDrive    : F_TRIG;             (* Active-low Grove A1101 falling edge *)
+    edgeTail     : F_TRIG;             (* Active-low Grove A1101 falling edge *)
+    edgeReset    : R_TRIG;             (* NO Reset button rising edge *)
     tStart       : TON;
     tWindow      : TON;
     nDrive       : INT;
@@ -55,8 +69,6 @@ FUNCTION_BLOCK FB_SlipMonitor
   edgeReset(CLK := Reset);
 
   tStart(IN := Run, PT := T_Start);
-  (* Single call per PLC scan cycle: self-resets when tWindow.Q pulses TRUE
-     or when Run / tStart.Q drops FALSE. *)
   tWindow(IN := Run AND tStart.Q AND NOT tWindow.Q, PT := T_Window);
 
   IF NOT Run THEN
@@ -76,10 +88,10 @@ FUNCTION_BLOCK FB_SlipMonitor
       N_TailLast  := nTail;
       IF nDrive < N_MinDrive THEN
         SensorAlarm := TRUE;
-        SlipPct := 0.0;
+        SlipPct := ZERO_REAL;
       ELSE
-        slip := 1.0 - (INT_TO_REAL(nTail) / INT_TO_REAL(nDrive)) / K_Ratio;
-        SlipPct := slip * 100.0;
+        slip := ONE_REAL - (INT_TO_REAL(nTail) / INT_TO_REAL(nDrive)) / K_Ratio;
+        SlipPct := slip * PCT_SCALE;
         IF slip > SlipMax THEN
           bad := bad + 1;
         ELSE

@@ -54,6 +54,9 @@ class TestOpenPlcConveyorPlant(unittest.TestCase):
         self.assertAlmostEqual(p["sim_drive_rpm"], 8.7, places=2)
 
     def test_hall_pulses_and_slip_injection(self):
+        p_idle = openplc_project.Plant(PROJECT).run_for(200)
+        self.assertTrue(p_idle["hall_drive_in7"])
+        self.assertTrue(p_idle["hall_tail_in8"])
         p = started()
         p.run_for(5000, sim_slip_pct=20.0)
         i7_0, i8_0 = p["sim_pulses_i7"], p["sim_pulses_i8"]

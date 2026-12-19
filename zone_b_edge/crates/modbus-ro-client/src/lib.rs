@@ -330,10 +330,18 @@ impl ModbusRoClient {
         decode_read_response(tx_id, self.unit_id, self.fc, quantity, &mbap, &pdu)
     }
 
-    /// Atomically read all 12 contract telemetry registers (addresses 0..11).
-    pub fn read_telemetry_frame(&mut self) -> Result<TelemetryFrame, ModbusError> {
-        let regs = self.read_registers(ATOMIC_BLOCK_START, ATOMIC_BLOCK_COUNT)?;
+    /// Atomically read all 12 contract telemetry registers starting at `start_addr`.
+    pub fn read_telemetry_frame_at(
+        &mut self,
+        start_addr: u16,
+    ) -> Result<TelemetryFrame, ModbusError> {
+        let regs = self.read_registers(start_addr, ATOMIC_BLOCK_COUNT)?;
         TelemetryFrame::from_registers(&regs)
+    }
+
+    /// Atomically read all 12 contract telemetry registers (default base address `ATOMIC_BLOCK_START`).
+    pub fn read_telemetry_frame(&mut self) -> Result<TelemetryFrame, ModbusError> {
+        self.read_telemetry_frame_at(ATOMIC_BLOCK_START)
     }
 }
 

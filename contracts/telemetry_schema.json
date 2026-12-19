@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "format": "csv+sha256-manifest",
+  "description": "Anonymized edge telemetry session format captured by Zone B (telemetry-logger) for zero-leakage Leave-One-Day-Out evaluation and CC-BY-4.0 dataset publication.",
+  "csv_columns": [
+    {"name": "host_ts_ms", "type": "u64", "description": "Monotonic or UTC host receive timestamp in milliseconds (used for session ordering only, never for Hall period calculation)."},
+    {"name": "session_seq", "type": "u64", "description": "0-based sequential sample index within the session."},
+    {"name": "missed_frames", "type": "u32", "description": "Estimated missed polling intervals or duplicate/stalled heartbeat anomalies detected from heartbeat delta."},
+    {"name": "heartbeat", "type": "u16", "description": "Register 0: PLC scan counter (0..65535)."},
+    {"name": "fsm_state", "type": "u16", "description": "Register 1: PLC FSM state enum."},
+    {"name": "fault_bitmask", "type": "u16", "description": "Register 2: PLC fault bitmask."},
+    {"name": "first_out_fault", "type": "u16", "description": "Register 3: PLC first-out fault code."},
+    {"name": "drive_pulse_count", "type": "u16", "description": "Register 4: Cumulative I7 drive Hall pulses."},
+    {"name": "tail_pulse_count", "type": "u16", "description": "Register 5: Cumulative I8 tail Hall pulses."},
+    {"name": "dt_drive_ms", "type": "u16", "description": "Register 6: On-PLC inter-pulse period for drive Hall sensor (ms)."},
+    {"name": "dt_tail_ms", "type": "u16", "description": "Register 7: On-PLC inter-pulse period for tail Hall sensor (ms)."},
+    {"name": "slip_permille", "type": "i16", "description": "Register 8: On-PLC slip estimate (0.1% units)."},
+    {"name": "io_flags", "type": "u16", "description": "Register 9: Output and input-health bitmask."},
+    {"name": "scan_ms", "type": "u16", "description": "Register 10: PLC scan period (ms)."},
+    {"name": "protocol_version", "type": "u16", "description": "Register 11: Register map version."}
+  ],
+  "allowed_session_labels": [
+    "baseline_cold",
+    "baseline_warm",
+    "fault_injection_tension",
+    "fault_injection_load",
+    "fault_injection_ood_sensor",
+    "commissioning_gate0",
+    "unlabeled"
+  ],
+  "manifest_required_fields": [
+    "schema_version",
+    "session_id",
+    "day_id",
+    "label",
+    "poll_hz",
+    "record_count",
+    "dropped_polls",
+    "stalled_polls",
+    "csv_filename",
+    "csv_bytes",
+    "csv_sha256"
+  ]
+}

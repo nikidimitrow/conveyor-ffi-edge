@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ffi-boundary:
+    name: FFI boundary & docs integrity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Enforce Zone A / Zone B FFI boundary & IP hygiene
+        run: python tools/check_ffi_boundary.py .
+      - name: Check Markdown links and heading anchors
+        run: python tools/md_check.py .
+
+  zone-a-plc:
+    name: Zone A PLC & simulation, Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Byte-compile Python tools, models, and tests
+        run: python -m compileall -q tools zone_a_plc sim pipeline
+      - name: Strict IEC 61131-3 ST lint (Zone A)
+        run: |
+          python tools/st_check.py --strict zone_a_plc/src/slip_monitor.st
+          python tools/st_check.py --strict --input reset_btn --input manual_mode --input maint_mode zone_a_plc/src/slip_monitor.st zone_a_plc/src/conveyor_fsm.st
+          python tools/st_check.py --strict --input reset_btn zone_a_plc/src/conveyor_estop.st
+      - name: Strict OpenPLC plant project lint
+        run: python tools/openplc_project.py --strict sim/openplc/conveyor_plant
+      - name: Zone A PLC scenario tests
+        run: python -m unittest discover -s zone_a_plc/tests -v
+      - name: Simulation & safety model tests
+        run: python -m unittest discover -s sim/tests -v
+
+  zone-b-rust:
+    name: Zone B Safe Rust workspace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Check Rust formatting
+        working-directory: zone_b_edge
+        run: cargo fmt --all -- --check
+      - name: Clippy (-D warnings)
+        working-directory: zone_b_edge
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Rust unit & loopback TCP tests
+        working-directory: zone_b_edge
+        run: cargo test --workspace --locked
+      - name: Daemon loopback selftest
+        working-directory: zone_b_edge
+        run: cargo run --locked --bin conveyor-edge-daemon -- selftest
+
+  python-rust-parity:
+    name: Python f64 <-> Rust anomaly-core parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cross-language replay & Lead-Time parity test
+        run: python -m unittest discover -s pipeline/tests -v

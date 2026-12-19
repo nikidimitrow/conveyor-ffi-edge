@@ -1,0 +1,67 @@
+{
+  "meta": {
+    "name": "conveyor_plant",
+    "type": "plc-project"
+  },
+  "data": {
+    "dataTypes": [],
+    "globalVariableLists": [],
+    "pous": [],
+    "configuration": {
+      "resource": {
+        "tasks": [
+          {
+            "name": "Fast",
+            "triggering": "Cyclic",
+            "interval": "T#10ms",
+            "priority": 0
+          }
+        ],
+        "instances": [
+          {
+            "name": "plant0",
+            "task": "Fast",
+            "program": "plant"
+          },
+          {
+            "name": "ctrl0",
+            "task": "Fast",
+            "program": "control"
+          }
+        ],
+        "globalVariables": [
+          {"name": "start_in1", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "stop_in2", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "estop_in3", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "TRUE", "debug": true},
+          {"name": "drift_left_in4", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "TRUE", "debug": true},
+          {"name": "drift_right_in5", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "TRUE", "debug": true},
+          {"name": "overload_in6", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "TRUE", "debug": true},
+          {"name": "hall_drive_in7", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "hall_tail_in8", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "reset_btn", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "out1", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "out2", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "out3", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "out4", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "led1", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "led2", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "led3", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "led4", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "sim_rope_pulled", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "sim_overload", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "sim_drift_rate_mms", "type": {"definition": "base-type", "value": "REAL"}, "location": "", "initialValue": "0.0", "debug": true},
+          {"name": "sim_recenter_belt", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "sim_slip_pct", "type": {"definition": "base-type", "value": "REAL"}, "location": "", "initialValue": "0.0", "debug": true},
+          {"name": "sim_prestart", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "sim_motor_powered", "type": {"definition": "base-type", "value": "BOOL"}, "location": "", "initialValue": "FALSE", "debug": true},
+          {"name": "sim_drive_rpm", "type": {"definition": "base-type", "value": "REAL"}, "location": "", "initialValue": "0.0", "debug": true},
+          {"name": "sim_tail_rpm", "type": {"definition": "base-type", "value": "REAL"}, "location": "", "initialValue": "0.0", "debug": true},
+          {"name": "sim_belt_speed_ms", "type": {"definition": "base-type", "value": "REAL"}, "location": "", "initialValue": "0.0", "debug": true},
+          {"name": "sim_drift_mm", "type": {"definition": "base-type", "value": "REAL"}, "location": "", "initialValue": "0.0", "debug": true},
+          {"name": "sim_pulses_i7", "type": {"definition": "base-type", "value": "DINT"}, "location": "", "initialValue": "0", "debug": true},
+          {"name": "sim_pulses_i8", "type": {"definition": "base-type", "value": "DINT"}, "location": "", "initialValue": "0", "debug": true}
+        ]
+      }
+    }
+  }
+}

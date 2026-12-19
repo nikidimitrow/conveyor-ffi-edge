@@ -1,0 +1,13 @@
+[package]
+name = "anomaly-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Physics-grounded micro-slip and OOD advisory anomaly detector (<1 ms, f64/f32 parity)"
+
+[dependencies]
+modbus-ro-client = { path = "../modbus-ro-client" }
+
+[lints]
+workspace = true

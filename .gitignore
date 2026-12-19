@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Rust
+/zone_b_edge/target/
+target/
+
+# OpenPLC Editor generated build artifacts
+sim/openplc/*/build/
+
+# Arduino PLC IDE local build/project artifacts (proprietary IDE outputs are never committed)
+*.plcprj
+*.imgx
+*.wkpx
+*_build/
+
+# Local captured raw telemetry runs (datasets are published separately with SHA-256 manifests)
+runs/
+*.parquet
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp

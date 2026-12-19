@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: "If you use this architecture, PLC code, Rust telemetry daemon, or protocols, please cite it using the metadata below."
+type: software
+title: "conveyor-ffi-edge: Freedom-From-Interference Conveyor PLC Safety & Safe Rust Edge Telemetry"
+version: "0.1.0"
+date-released: "2026-12-19"
+abstract: >-
+  Apache-2.0 Freedom-From-Interference (FFI) industrial automation architecture
+  separating a deterministic IEC 61131-3 Structured Text safety controller
+  (Arduino Opta WiFi AFX00002) from a strictly read-only Safe Rust Modbus TCP
+  edge telemetry logger and physics-grounded anomaly/OOD detection stack.
+  Includes CI-enforced FFI boundary checks, OpenPLC plant simulation,
+  zero-dependency ST linter/simulator, STPA/EN ISO 13849-1 safety analysis,
+  and zero-leakage Leave-One-Day-Out hardware validation protocols.
+authors:
+  - family-names: "Dimitrow"
+    given-names: "Nikolay"
+    alias: "nikidimitrow"
+    orcid: "https://orcid.org/0009-0007-4624-1087"
+repository-code: "https://github.com/nikidimitrow/conveyor-ffi-edge"
+license: Apache-2.0
+keywords:
+  - arduino-opta
+  - plc
+  - iec-61131-3
+  - functional-safety
+  - freedom-from-interference
+  - modbus-tcp
+  - rust
+  - anomaly-detection
+  - openplc

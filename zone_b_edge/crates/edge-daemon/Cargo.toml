@@ -1,0 +1,19 @@
+[package]
+name = "edge-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zone B read-only Modbus TCP edge telemetry logger & advisory anomaly daemon"
+
+[[bin]]
+name = "conveyor-edge-daemon"
+path = "src/main.rs"
+
+[dependencies]
+modbus-ro-client = { path = "../modbus-ro-client" }
+telemetry-logger = { path = "../telemetry-logger" }
+anomaly-core = { path = "../anomaly-core" }
+
+[lints]
+workspace = true

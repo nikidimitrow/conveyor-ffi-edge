@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "contract_name": "conveyor-ffi-edge-modbus-ro",
+  "description": "Strictly READ-ONLY Modbus TCP telemetry contract between Zone A (Arduino Opta Hard Real-Time Safety PLC) and Zone B (Safe Rust Edge Telemetry & Advisory ML Daemon). Zone B must never issue Modbus write function codes.",
+  "transport": {
+    "protocol": "modbus-tcp",
+    "default_port": 502,
+    "default_unit_id": 1,
+    "allowed_function_codes": [3, 4],
+    "forbidden_function_codes": [5, 6, 15, 16, 22, 23],
+    "recommended_poll_hz_min": 20,
+    "recommended_poll_hz_max": 50,
+    "atomic_block_start": 0,
+    "atomic_block_count": 12
+  },
+  "fsm_states": {
+    "0": "IDLE",
+    "1": "PRESTART",
+    "2": "RUNNING",
+    "3": "MANUAL",
+    "4": "FAULT",
+    "5": "MAINTENANCE"
+  },
+  "first_out_codes": {
+    "0": "NONE",
+    "1": "ESTOP",
+    "2": "BELT_DRIFT_LEFT",
+    "3": "BELT_DRIFT_RIGHT",
+    "4": "OVERLOAD",
+    "5": "BELT_SLIP",
+    "6": "HALL_SENSOR_FAULT"
+  },
+  "fault_bits": {
+    "0": "ESTOP",
+    "1": "BELT_DRIFT_LEFT",
+    "2": "BELT_DRIFT_RIGHT",
+    "3": "OVERLOAD",
+    "4": "BELT_SLIP",
+    "5": "HALL_SENSOR_FAULT"
+  },
+  "io_flag_bits": {
+    "0": "RUN_CMD_OUT1",
+    "1": "ESTOP_ALARM_OUT2",
+    "2": "DRIFT_ALARM_OUT3",
+    "3": "OVERLOAD_SLIP_OUT4",
+    "4": "PRESTART_ACTIVE",
+    "5": "ESTOP_INPUT_HEALTHY_I3",
+    "6": "OVERLOAD_INPUT_HEALTHY_I6",
+    "7": "DRIFT_INPUTS_HEALTHY_I4_I5"
+  },
+  "registers": [
+    {
+      "address": 0,
+      "plc_var": "mb_heartbeat",
+      "rust_field": "heartbeat",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "scans",
+      "description": "Monotonic wrapping scan counter (0..65535) incremented every PLC scan for dropped-frame and stall detection."
+    },
+    {
+      "address": 1,
+      "plc_var": "mb_fsm_state",
+      "rust_field": "fsm_state",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "enum",
+      "description": "Deterministic PLC state machine code (0=IDLE, 1=PRESTART, 2=RUNNING, 3=MANUAL, 4=FAULT, 5=MAINTENANCE)."
+    },
+    {
+      "address": 2,
+      "plc_var": "mb_fault_bitmask",
+      "rust_field": "fault_bitmask",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "bitmask",
+      "description": "Latched/active fault bitmask (bit0=ESTOP, bit1=DRIFT_L, bit2=DRIFT_R, bit3=OVERLOAD, bit4=SLIP, bit5=HALL_SENSOR)."
+    },
+    {
+      "address": 3,
+      "plc_var": "mb_first_out_fault",
+      "rust_field": "first_out_fault",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "enum",
+      "description": "First-out fault code captured on the scan that triggered FAULT; cleared only on valid rising-edge RESET when healthy."
+    },
+    {
+      "address": 4,
+      "plc_var": "mb_drive_pulse_count",
+      "rust_field": "drive_pulse_count",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "pulses",
+      "description": "Wrapping cumulative Hall pulse count on drive drum (I7), counted inside Opta."
+    },
+    {
+      "address": 5,
+      "plc_var": "mb_tail_pulse_count",
+      "rust_field": "tail_pulse_count",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "pulses",
+      "description": "Wrapping cumulative Hall pulse count on tail/return drum (I8), counted inside Opta."
+    },
+    {
+      "address": 6,
+      "plc_var": "mb_dt_drive_ms",
+      "rust_field": "dt_drive_ms",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "ms",
+      "description": "Most recent inter-pulse period on drive drum (I7) measured inside Opta (network-jitter free; 0 when stopped)."
+    },
+    {
+      "address": 7,
+      "plc_var": "mb_dt_tail_ms",
+      "rust_field": "dt_tail_ms",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "ms",
+      "description": "Most recent inter-pulse period on tail drum (I8) measured inside Opta (network-jitter free; 0 when stopped)."
+    },
+    {
+      "address": 8,
+      "plc_var": "mb_slip_permille",
+      "rust_field": "slip_permille",
+      "plc_type": "INT",
+      "rust_type": "i16",
+      "access": "RO",
+      "unit": "permille",
+      "description": "Signed slip from FB_SlipMonitor in 0.1% units (e.g. 150 = 15.0%), clamped to [-1000, 1000]."
+    },
+    {
+      "address": 9,
+      "plc_var": "mb_io_flags",
+      "rust_field": "io_flags",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "bitmask",
+      "description": "Coherent relay output and safety-input health flags."
+    },
+    {
+      "address": 10,
+      "plc_var": "mb_scan_ms",
+      "rust_field": "scan_ms",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "ms",
+      "description": "PLC task nominal scan period in milliseconds (10 ms for Task Fast)."
+    },
+    {
+      "address": 11,
+      "plc_var": "mb_protocol_version",
+      "rust_field": "protocol_version",
+      "plc_type": "UINT",
+      "rust_type": "u16",
+      "access": "RO",
+      "unit": "version",
+      "description": "Contract schema version (1). Zone B aborts on mismatch."
+    }
+  ]
+}

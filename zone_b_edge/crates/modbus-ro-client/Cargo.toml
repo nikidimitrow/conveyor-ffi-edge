@@ -1,0 +1,10 @@
+[package]
+name = "modbus-ro-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Strictly READ-ONLY Modbus TCP client (FC03/FC04 only) for Zone B telemetry"
+
+[lints]
+workspace = true

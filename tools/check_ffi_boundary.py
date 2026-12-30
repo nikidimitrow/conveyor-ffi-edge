@@ -19,8 +19,12 @@ Checks enforced (any failure returns exit code 1):
        corrupted holding-register memory cannot influence safety decisions).
   3. Zone B Safe Rust read-only enforcement (zone_b_edge/):
      - Every crate root declares `#![forbid(unsafe_code)]`.
-     - Zero `unsafe` blocks or Modbus write identifiers/function codes exist
-       anywhere in Zone B production Rust source files.
+     - Zero `unsafe` blocks or Modbus write identifiers exist anywhere in
+       Zone B production Rust source files.
+     - The connection to the PLC is used only as listed in
+       ALLOWED_CONNECTION_USES. The one thing it sends is the request built by
+       encode_read_request, with a function code that the contract allows.
+     - No crate except modbus-ro-client opens a connection.
      - TelemetryFrame fields in modbus-ro-client match contracts/modbus_registers.json
        1:1 in name, type, and register order.
   4. Public-repo IP hygiene:
@@ -51,6 +55,22 @@ FORBIDDEN_RUST_PATTERNS = [
     (re.compile(r"\bmask_write_register\b", re.I), "Modbus FC22 mask_write_register"),
     (re.compile(r"\bread_write_multiple_registers\b", re.I), "Modbus FC23 read_write_multiple_registers"),
 ]
+
+# Every line of production code that may touch the connection to the PLC. Anything
+# else fails the gate until somebody has reviewed it and adds it here.
+ALLOWED_CONNECTION_USES = {
+    "stream: TcpStream,",
+    "let stream = TcpStream::connect_timeout(&sock_addr, timeout)?;",
+    "stream.set_read_timeout(Some(timeout))?;",
+    "stream.set_write_timeout(Some(timeout))?;",
+    "stream.set_nodelay(true)?;",
+    "stream,",
+    "let req = encode_read_request(tx_id, self.unit_id, self.fc, start_addr, quantity)?;",
+    "self.stream.write_all(&req)?;",
+    "self.stream.read_exact(&mut mbap)?;",
+    "self.stream.read_exact(&mut pdu)?;",
+}
+CONNECTION_TYPES = re.compile(r"\b(TcpStream|UdpSocket|UnixStream|UnixDatagram)\b")
 
 
 def strip_rust_comments_and_tests(src):
@@ -177,6 +197,21 @@ def check_zone_a(root, contract):
     return errors
 
 
+def check_connection(prod, contract):
+    """modbus-ro-client may send one thing to the PLC: an encoded read request."""
+    errors = []
+    for line in (raw.strip() for raw in prod.splitlines()):
+        if re.search(r"\b(stream|req)\b", line) and line not in ALLOWED_CONNECTION_USES:
+            errors.append("zone_b: FFI VIOLATION: use of the PLC connection that nobody reviewed: %s" % line)
+    allowed = set(contract["transport"]["allowed_function_codes"])
+    m = re.search(r"enum\s+ReadFunctionCode\s*\{(.*?)\}", prod, re.S)
+    codes = {int(c, 16) for c in re.findall(r"=\s*0x([0-9A-Fa-f]+)", m.group(1))} if m else set()
+    if not codes or not codes <= allowed:
+        errors.append("zone_b: FFI VIOLATION: ReadFunctionCode has %s, the contract allows %s"
+                      % (sorted(codes), sorted(allowed)))
+    return errors
+
+
 def check_zone_b(root, contract):
     errors = []
     crates_dir = os.path.join(root, "zone_b_edge", "crates")
@@ -211,6 +246,11 @@ def check_zone_b(root, contract):
                     if pat.search(prod):
                         errors.append("zone_b: FFI VIOLATION in %s: forbidden %s"
                                       % (os.path.relpath(fpath, root), label))
+                if crate == "modbus-ro-client":
+                    errors.extend(check_connection(prod, contract))
+                elif CONNECTION_TYPES.search(prod):
+                    errors.append("zone_b: FFI VIOLATION in %s: only modbus-ro-client may open a connection"
+                                  % os.path.relpath(fpath, root))
 
     # Verify TelemetryFrame fields in modbus-ro-client match contract 1:1 in exact order
     client_lib = os.path.join(crates_dir, "modbus-ro-client", "src", "lib.rs")

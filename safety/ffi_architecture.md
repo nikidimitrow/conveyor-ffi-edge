@@ -50,5 +50,5 @@ This repository implements an explicit **Freedom From Interference (FFI)** bound
 
 1. Any register in [`contracts/modbus_registers.json`](../contracts/modbus_registers.json) is not `access: "RO"` or any write function code (`FC05`, `FC06`, `FC15`, `FC16`) is permitted.
 2. Any `mb_*` variable is **read** inside [`zone_a_plc/src/conveyor_fsm.st`](../zone_a_plc/src/conveyor_fsm.st) (AST-level unidirectional dataflow proof).
-3. Any crate in [`zone_b_edge/`](../zone_b_edge/) omits `#![forbid(unsafe_code)]`, introduces `unsafe`, references Modbus write helpers, or drifts from [`contracts/modbus_registers.json`](../contracts/modbus_registers.json).
+3. Any crate in [`zone_b_edge/`](../zone_b_edge/) omits `#![forbid(unsafe_code)]`, introduces `unsafe`, references Modbus write helpers, uses the connection to the PLC for anything but the encoded read request, or drifts from [`contracts/modbus_registers.json`](../contracts/modbus_registers.json).
 4. Any proprietary PLC IDE binary/XML dump (`.plcprj`, `.imgx`, `.wkpx`), third-party PDF/DOCX, or OpenPLC `build/` artifact enters the repository.

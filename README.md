@@ -70,6 +70,7 @@ Only Python 3.10+ (stdlib only) and Rust (`stable`) are required — zero third-
 ```bash
 # 1. CI FFI boundary & Markdown link integrity
 python3 tools/check_ffi_boundary.py .
+python3 -m unittest discover -s tools/tests -v
 python3 tools/md_check.py .
 
 # 2. Zone A IEC 61131-3 ST strict linting, OpenPLC simulation & unit tests

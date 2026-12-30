@@ -31,6 +31,8 @@ jobs:
           python-version: "3.13"
       - name: Enforce Zone A / Zone B FFI boundary & IP hygiene
         run: python tools/check_ffi_boundary.py .
+      - name: Check that the gate catches deliberate violations
+        run: python -m unittest discover -s tools/tests -v
       - name: Check Markdown links and heading anchors
         run: python tools/md_check.py .
 
